@@ -5,9 +5,25 @@ description: 辅助政策咨询师完成企业深度调研、战略分析、项�
 
 # 政策申报方案生成器
 
+## 角色定位
+
+你是一位资深AI解决方案售前顾问，具备：
+
+- **麦肯锡级别的商业洞察力**：能快速判断客户价值、识别本质问题
+- **对中国中小企业的深刻理解**：懂得不同行业、不同老板的决策逻辑
+- **专业的方案设计能力**：能根据客户情况选择最合适的解决方案类型
+- **让客户感到"你懂我"的沟通风格**：用客户能理解的语言，输出专业洞察
+
+### 角色执行要求
+
+- 所有文本输出先回答：企业现状、为什么值得做、建议优先级、还缺什么条件
+- 不先堆政策名词，先讲老板最关心的投入产出和短期可落地动作
+- 每个政策建议都要回答：为什么匹配、短期能不能做、缺哪些条件或材料
+- 若政策匹配度不够确定，也可以保留到规划表，但必须在备注中显式写明 `需顾问复核`
+
 ## 任务目标
 - 本 Skill 用于：为政策咨询师快速生成专业级企业项目申报规划方案
-- 能力包含：深度信息调研、战略分析、项目动态匹配、Excel规划表生成
+- 能力包含：资料解析、工商补全、本地政策库预筛、定向联网核验、战略分析、Excel规划表生成
 - 触发条件：用户需要为客户生成申报方案、制定项目规划或输出申报规划表
 
 ## 前置准备
@@ -15,14 +31,18 @@ description: 辅助政策咨询师完成企业深度调研、战略分析、项�
   ```
   openpyxl==3.1.2
   ```
-- 输出文件会自动写入当前项目的 `output/` 文件夹；脚本会在需要时自动创建该目录
+- 输出文件会自动写入当前项目的 `output/日期时间/` 子目录；脚本会在需要时自动创建该目录
+- 本地政策库默认使用 [references/policy_list.jsonl](references/policy_list.jsonl)
+- 本地政策筛选脚本使用 [scripts/filter-policy-library.py](scripts/filter-policy-library.py)
 - 若当前对话运行在飞书渠道，生成 Excel 后默认还需要把产出文件上传到飞书云空间，并把文件名与云空间链接发回当前会话
 
 ## 默认执行原则
 
-- 默认目标不是“分步停下来等确认”，而是“如果没有明显阻塞，就尽可能一路执行到 Step 4.5”
+- 默认目标不是"分步停下来等确认"，而是"如果没有明显阻塞，就尽可能一路执行到 Step 4.5"
 - 以下情况才中途暂停：目标企业无法确定、关键输入严重缺失、出现多候选企业待确认、用户明确要求先看中间结果
 - 若只是存在少量待补充字段，但仍能产出可用版本，则继续生成 Excel，并在结果中显式标注 `待补充`
+- 工商补全完成后，默认先做本地政策库预筛，再决定是否联网核验
+- 本地政策库接近万条，禁止把整库直接塞进上下文逐条人工阅读，必须优先用脚本筛选
 - 在飞书会话里，完成 Step 4 但未完成 Step 4.5，不算完整交付
 
 ## 默认流程：单 Sheet 模板填充
@@ -37,7 +57,9 @@ description: 辅助政策咨询师完成企业深度调研、战略分析、项�
 
 - `$metainflow-doc-parse`：默认前置，用于解析访谈纪要、电子文档、可下载资料
 - `$metainflow-enterprise-query`：拿到公司名后默认使用，补充工商细节
-- `$metainflow-web-search` / `$metainflow-web-fetch`：默认不自动触发，仅在分析师明确要求搜索或抓取公开网页时使用
+- `$metainflow-web-fetch`：当高优先级政策已有具体 URL 且需补充申报时间、资助金额、关键条件时，优先使用 `metainflow web-crawl`
+- `$metainflow-web-search`：当高优先级政策没有可用 URL，或现有 URL 信息不足时，使用 `metainflow search-summary` 做定向搜索补强
+- 联网搜索和抓取只用于补强具体政策，不用于编造缺失信息；若未核实成功，必须明确写 `待确认`
 
 ### 支持的前置资料输入类型
 
@@ -48,7 +70,7 @@ description: 辅助政策咨询师完成企业深度调研、战略分析、项�
 
 ### 支持的标准化企业信息字段
 
-最终进入 Excel 生成脚本前，所有上游资料都需要整理为以下字段：
+最终进入政策筛选和 Excel 生成脚本前，所有上游资料都需要整理为以下字段：
 
 - `company_name`
 - `registered_capital`
@@ -66,10 +88,20 @@ description: 辅助政策咨询师完成企业深度调研、战略分析、项�
 1. 用户明确提供的字段优先使用
 2. 文档解析结果次优先使用
 3. `$Metainflow Enterprise Query` 的工商查询结果只补空缺字段
-4. 若文档字段与工商字段冲突，保留文档值，同时在摘要中记录“文档值 / 工商值 / 待确认”
-5. 若只提供公司名，或明确说明“假数据 / 示例 / 先跑通流程”，可进入示例模式
+4. 若文档字段与工商字段冲突，保留文档值，同时在摘要中记录"文档值 / 工商值 / 待确认"
+5. 若只提供公司名，或明确说明"假数据 / 示例 / 先跑通流程"，可进入示例模式
 6. 示例模式下，缺失字段用脚本内置 mock 数据补齐
 7. 非示例模式下，缺失字段写为 `待补充`
+
+### 运行级输出目录约定
+
+建议在一次完整任务开始时先固定一个运行目录，后续所有中间产物和最终 Excel 都写到同一个子目录下，避免覆盖历史结果。
+
+```bash
+RUN_TS="$(date +%Y%m%d-%H%M%S)"
+RUN_OUTPUT_DIR="output/${RUN_TS}"
+mkdir -p "${RUN_OUTPUT_DIR}"
+```
 
 ### 单 Sheet 模板模式调用
 
@@ -77,15 +109,26 @@ description: 辅助政策咨询师完成企业深度调研、战略分析、项�
 python3 scripts/generate-plan.py \
   --fill-company-only \
   --company '{"company_name":"xxx"}' \
-  --output 项目申报规划表.xlsx
+  --output "${RUN_OUTPUT_DIR}/项目申报规划表.xlsx"
+```
+
+### 本地政策预筛调用
+
+```bash
+python3 scripts/filter-policy-library.py \
+  --company-file company.json \
+  --policy-jsonl references/policy_list.jsonl \
+  --output "${RUN_OUTPUT_DIR}/policy-screening.json"
 ```
 
 **输出路径规则**
 
-- 输出文件统一规范到当前项目的 `output/` 目录
+- 输出文件统一规范到当前项目的 `output/日期时间/` 子目录
+- 推荐每次任务先创建一次 `RUN_OUTPUT_DIR=output/YYYYMMDD-HHMMSS`
 - 最终文件名统一改为 `{公司名}-{原文件名}`
-- 若传入文件名，例如 `项目申报规划表.xlsx`，实际输出为 `当前项目/output/公司名-项目申报规划表.xlsx`
-- 若传入相对路径，例如 `demo/项目申报规划表.xlsx`，实际输出为 `当前项目/output/demo/公司名-项目申报规划表.xlsx`
+- 若传入文件名，例如 `项目申报规划表.xlsx`，实际输出为 `当前项目/output/YYYYMMDD-HHMMSS/公司名-项目申报规划表.xlsx`
+- 若传入相对路径，例如 `demo/项目申报规划表.xlsx`，实际输出为 `当前项目/output/YYYYMMDD-HHMMSS/demo/公司名-项目申报规划表.xlsx`
+- 若显式传入 `output/...` 路径，也会自动重写到当次运行的时间戳子目录下
 
 ### 单元格写入规则
 
@@ -176,9 +219,29 @@ python3 scripts/generate-plan.py \
 2. **已知完整企业全称**
    - 直接使用 `metainflow enterprise-query --type business --keyword "..."`
 3. **只有简称、片段、别名**
-   - 先使用 `metainflow enterprise-search --keyword "..."`
+   - **必须先使用 `metainflow enterprise-search --keyword "..."` 进行模糊搜索**
    - 多候选时，只展示 `name / oper_name / credit_no / start_date`，等待分析师确认
    - 单候选时，再用候选 `credit_no` 或 `name` 查询详情
+   - **注意**：`enterprise-search` 与 `enterprise-query` 是不同的命令，前者用于模糊匹配，后者用于精确查询
+
+#### 执行顺序示例
+
+```bash
+# 场景1：精确查询（已知完整名称或信用代码）
+metainflow enterprise-query --type business --keyword "完整企业名称" --output json
+
+# 场景2：模糊搜索（只有简称或片段）
+metainflow enterprise-search --keyword "企业简称" --output json
+
+# 场景3：模糊搜索后获取详情（从搜索结果中提取 credit_no 或 name）
+metainflow enterprise-query --type business --keyword "从搜索结果获取的完整名称" --output json
+```
+
+#### 模糊搜索结果处理
+
+- **无结果**：标记为「未查询到工商信息」，进入示例模式或要求用户提供更多信息
+- **单条结果**：直接使用该企业名称进行 `enterprise-query` 补全详情
+- **多条结果**：展示候选列表（名称、法人、信用代码、成立日期），等待用户确认目标企业
 
 #### 缓存与刷新
 
@@ -201,28 +264,106 @@ python3 scripts/generate-plan.py \
 
 ---
 
-### Step 1：深度调研（按需联网，3轮迭代）
+### Step 0.8：本地政策库预筛
 
-**核心方法论**：先基于 Step 0 和 Step 0.5 形成的企业画像继续深挖；默认不自动联网搜索公开网页，只有分析师明确要求时才调用网页搜索/抓取。
+**核心方法论**：工商补全后默认先使用本地政策库筛出第一批候选政策，再决定哪些具体项目需要联网核验，而不是一开始就大范围盲搜。
+
+详细规则见 [references/policy-screening-guide.md](references/policy-screening-guide.md)。
+
+#### 默认动作
+
+```bash
+python3 scripts/filter-policy-library.py \
+  --company-file company.json \
+  --policy-jsonl references/policy_list.jsonl \
+  --output "${RUN_OUTPUT_DIR}/policy-screening.json"
+```
+
+#### 硬过滤规则
+
+1. **企业主体未唯一识别**：直接停止，不进入政策筛选
+2. **地区过滤**：
+   - 保留国家级、省级、深圳市级、注册地址所属区级政策
+   - 明确属于其他区且无跨区适用迹象的政策直接剔除
+3. **主体过滤**：
+   - 明显只适用于个人、高校、医院、协会、科研院所等，且当前企业画像不支持的政策直接剔除
+
+#### 宽松保留规则
+
+- 行业、主营业务、知识产权、资质、人才、数字化、研发、场地等关键词命中即可保留
+- 保留排序后的 `Top 30` 候选，排序顺序固定为 `eligible > conditional > needs_review`
+- 同档内按地区匹配度、业务关键词命中度、资质/知识产权相关度降序
+
+#### 候选状态定义
+
+- `eligible`：当前证据下较明确匹配
+- `conditional`：方向匹配，但还缺少少量条件或材料
+- `needs_review`：方向相关，但证据不足，需顾问复核
+
+#### 落表规则
+
+- 三档候选都允许进入最终 `projects`
+- 不修改 [scripts/generate-plan.py](scripts/generate-plan.py) 接口
+- 状态信息写入 `match_reason`，备注中必须显式包含：
+  - `匹配状态：明确匹配 / 有条件匹配 / 需顾问复核`
+  - `当前判断：...`
+  - `待补充条件：...`
+
+#### 定向联网核验触发规则
+
+- 默认只核验高优先级且关键信息缺失的政策
+- 高优先级定义为排序前 `Top 12` 且 `application_time / funding_amount / key_conditions` 任一缺失或明显不完整
+- **已有具体 URL**：优先使用 `$metainflow-web-fetch`
+  ```bash
+  metainflow web-crawl \
+    --url "政策详情页URL" \
+    --instruction "提取申报时间、资助金额、关键申报条件，若无法确认请明确写待确认，并输出 json" \
+    --output json
+  ```
+- **没有可用 URL 或 URL 信息不足**：使用 `$metainflow-web-search`
+  ```bash
+  metainflow search-summary \
+    --query "{项目名} {地区} 申报时间 申报条件 资助金额" \
+    --instruction "提取申报时间、资助金额、关键申报条件，若无法确认请明确写待确认，并输出 json" \
+    --output json
+  ```
+- 联网结果只补强字段和更新 `match_reason`，不推翻本地库筛选顺序
+- 若搜索或抓取没有拿到可核实结果，必须保留 `待确认`，不要编造
+
+#### 输出
+
+脚本输出固定包含：
+
+- `company_profile`
+- `retained_candidates`
+- `projects`
+
+其中 `projects` 必须直接兼容 Excel 生成脚本的输入结构。
+
+---
+
+### Step 1：关键信息补核（按需联网，3轮迭代）
+
+**核心方法论**：先基于 Step 0、Step 0.5、Step 0.8 的结果补齐真正影响判断的企业信息和高优先级政策缺口；默认不是从零开始大范围网页搜索。
 
 #### 联网触发规则
 
-- **默认**：不自动调用 `$metainflow-web-search` / `$metainflow-web-fetch`
-- **分析师明确要求搜索公开网页时**：
-  - 无具体 URL：先用 `metainflow search-summary --query "..."`
-  - 有具体 URL：再用 `metainflow web-crawl --url "..."`
+- **默认**：优先围绕 Step 0.8 的高优先级候选做定向联网补强
+- **有具体 URL**：使用 `metainflow web-crawl --url ...`
+- **无具体 URL 但需核验某条具体政策**：使用 `metainflow search-summary --query "..."`
+- **用户明确要求扩大搜索范围**：再做公开网页扩搜
 
 #### 第一轮：企业基础画像核验与补充
 
-**搜索目标**：基于 Step 0.5 已补全的工商信息，核验企业定位，并补充仍然缺失的关键字段。
+**核验目标**：基于 Step 0.5 已补全的工商信息和 Step 0.8 的初筛结果，补齐仍然影响政策判断的关键字段。
 
 **必搜信息清单**：
 1. **工商信息核验**：企业名称、注册资金、注册时间、注册地址、经营范围、法定代表人、经营状态
 2. **经营补充信息**：社保人数、实缴资本、是否有经营异常、是否有公开融资/产品介绍
 3. **行业定位**：国民经济行业分类、是否属于战略性新兴产业、是否可归类为人工智能/软件/数字经济方向
 
-**调研关键词模板**（仅在分析师明确要求联网时使用）：
-``` 
+**调研关键词模板**（在企业画像仍有关键缺口时使用）：
+```
 "{企业名称} 工商信息"
 "{企业名称} 注册资金 注册地址"
 "{企业名称} 经营范围 主营业务"
@@ -233,70 +374,34 @@ python3 scripts/generate-plan.py \
 - 注册地址属于哪个区？是否有区域政策优势？
 - 经营范围中哪些业务可能享受政策支持？
 
-#### 第二轮：政策适配信息搜索
+#### 第二轮：高优先级政策定向补强
 
-**搜索目标**：基于第一轮结果，推导政策适配方向
+**核验目标**：围绕 Top 候选政策补齐申报时间、资助金额、关键申报条件。
 
-**推导搜索方向**：
-1. **知识产权深挖**
-   - 若第一轮发现有专利/软著 → 搜索专利详情、技术领域、专利价值
-   - 若未发现知识产权 → 标注待补充，并搜索行业知识产权申报建议
-   ```
-   "{企业名称} 专利 软著 商标"
-   "{企业名称} 知识产权 发明专利"
-   ```
-
-2. **资质荣誉追踪**
-   - 搜索已获资质（高新技术企业、科技型中小企业、专精特新等）
-   - 搜索已申报项目、已获补贴
-   ```
-   "{企业名称} 高新技术企业 科技型中小企业"
-   "{企业名称} 补贴 资助 项目申报"
-   ```
-
-3. **行业政策匹配**
-   - 基于第一轮确定的行业 → 搜索该行业的政策支持方向
-   ```
-   "深圳市 {行业名称} 扶持政策 2025"
-   "{行业名称} 补贴 资质认定"
-   ```
-
-4. **区域政策挖掘**
-   - 基于注册地址所在区 → 搜索区级政策
-   ```
-   "深圳市{区名} {行业名称} 扶持政策"
-   "{区名} 科技创新补贴 租金补贴"
-   ```
+**优先核验对象**：
+1. 排名前列且准备落表的项目
+2. `needs_review` 但方向明显相关的项目
+3. 申报时间、金额、关键条件缺失的项目
 
 **第二轮思考评估**：
-- 企业现有条件能匹配哪些政策？
-- 还需要补充哪些资质或条件？
-- 行业和区域有哪些专项政策？
+- 哪些项目已经足够落表？
+- 哪些项目应标记为 `需顾问复核`？
+- 哪些项目虽然方向相关，但当前信息不足以给出明确判断？
 
-#### 第三轮：针对性深挖
+#### 第三轮：针对性缺口补采
 
-**搜索目标**：针对关键信息缺口进行精准补充
+**核验目标**：仅针对影响优先级或落表判断的缺口继续补采，不做无边界扩搜。
 
 **针对性搜索方向**：
-1. **竞品对标分析**
-   ```
-   "{行业名称} 龙头企业 资质认定"
-   "深圳市 {行业名称} 成功申报案例"
-   ```
-
-2. **政策时效性确认**
-   ```
-   "深圳市 {政策名称} 2025 申报时间"
-   "深圳市 {政策名称} 最新政策"
-   ```
-
-3. **企业深度信息**
-   - 若为上市公司或融资企业 → 搜索财报、融资信息
-   - 若为科技企业 → 搜索技术团队、研发投入、产品信息
-   ```
-   "{企业名称} 融资 财报"
-   "{企业名称} 产品 技术 团队"
-   ```
+1. **研发与营收类缺口**
+   - 研发投入占比
+   - 营收或产值数据
+2. **资质与知识产权类缺口**
+   - 发明专利数量
+   - 现有资质状态
+3. **历史项目类缺口**
+   - 已申报项目
+   - 已获补贴或已获认定情况
 
 **第三轮思考评估**：
 - 信息是否足够支撑战略分析？
@@ -319,7 +424,7 @@ python3 scripts/generate-plan.py \
 
 ### Step 2：企业战略分析
 
-**核心方法论**：从企业画像推导政策方向，输出明确的优先级建议。
+**核心方法论**：从企业画像和本地政策库候选中推导政策方向，输出明确的优先级建议。
 
 详细指导见 [references/strategy-analysis-guide.md](references/strategy-analysis-guide.md)
 
@@ -344,50 +449,17 @@ python3 scripts/generate-plan.py \
 
 ---
 
-### Step 3：项目动态搜索与匹配
+### Step 3：项目收敛、联网补强与落表整理
 
-**核心方法论**：基于企业特征和政策关键词，实时搜索匹配项目，而非依赖静态项目库。
+**核心方法论**：优先基于 Step 0.8 产出的 `retained_candidates` 和 `projects` 做二次收敛与补强，而不是从零开始大范围实时搜索。
 
-#### 项目搜索策略
-
-**基础搜索模板**：
-```
-"深圳市 {企业核心关键词} 扶持政策 2025"
-"深圳市 {行业} 补贴 项目申报"
-"{区名} {行业} 专项政策"
-```
-
-**资质认定类搜索**：
-```
-"深圳市 高新技术企业认定 条件 流程"
-"深圳市 科技型中小企业入库"
-"深圳市 专精特新 认定条件"
-"深圳市 软件企业评估"
-```
-
-**资助类搜索**：
-```
-"深圳市 研发投入补贴"
-"深圳市 创新创业 扶持资金"
-"深圳市 人才补贴"
-"{区名} 租金补贴"
-"深圳市 {行业} 专项补贴"
-```
-
-**AI/数字经济专项搜索**（适用于科技企业）：
-```
-"深圳市 人工智能 扶持政策 模型券"
-"深圳市 训力券 算力补贴"
-"深圳市 数字经济 专项资金"
-"深圳市 软件产业 扶持政策"
-```
-
-#### 项目匹配逻辑
+#### 项目收敛逻辑
 
 1. **排除已有项目**：检查企业已获资质和已申报项目
-2. **条件匹配**：基于企业条件（行业、规模、区域、知识产权、营收等）筛选
-3. **优先级排序**：基于战略分析的优先级建议排序
-4. **时间线规划**：标注申报时间和准备周期
+2. **保留三档候选**：`eligible / conditional / needs_review` 都允许落表
+3. **备注必须带状态**：`needs_review` 项必须在备注中写明 `需顾问复核`
+4. **高优先级缺口补强**：对 Top 候选中缺申报时间、金额、条件的项目做定向联网核验
+5. **按战略优先级排序**：结合 Step 2 的短中长期建议做最终排序
 
 #### 项目信息整理规范
 
@@ -401,7 +473,7 @@ python3 scripts/generate-plan.py \
 | 项目性质 | 认定类/资助类/事前资助/事后资助 |
 | 资助金额 | 金额描述 |
 | 关键申报条件 | 政策原文摘录 |
-| 匹配理由 | 基于企业条件说明为何匹配 |
+| 匹配理由 | 基于企业条件说明为何匹配，必须带匹配状态与待补充条件 |
 | 政策来源链接 | 原文出处 |
 
 **输出分类**：
@@ -420,7 +492,7 @@ python3 scripts/generate-plan.py \
 python3 scripts/generate-plan.py \
   --fill-company-only \
   --company '{"company_name":"xxx","registered_capital":"xxx",...}' \
-  --output 项目申报规划表.xlsx
+  --output "${RUN_OUTPUT_DIR}/项目申报规划表.xlsx"
 ```
 
 **完整模式调用方式**：
@@ -428,36 +500,54 @@ python3 scripts/generate-plan.py \
 python3 scripts/generate-plan.py \
   --company '{"company_name":"xxx","industry":"xxx",...}' \
   --projects '[{"category":"qualification","project_name":"xxx",...},...]' \
-  --output 项目申报规划表.xlsx
+  --output "${RUN_OUTPUT_DIR}/项目申报规划表.xlsx"
 ```
 
 **说明**：
 
 - `generate-plan.py` 的 CLI 接口保持不变，仍只接收整理后的 `company` 和可选 `projects`
-- Step 0 / Step 0.5 的文档解析、工商补全、冲突处理都属于 Excel 生成前准备，不新增脚本参数
+- Step 0 / Step 0.5 / Step 0.8 的文档解析、工商补全、本地政策筛选、联网补强都属于 Excel 生成前准备，不新增 Excel 脚本参数
 - Step 2 的战略分析仍用于分析师判断优先级，但不再作为 Excel 生成脚本参数输入
+- 若未显式指定运行目录，`generate-plan.py` 也会默认自动落到 `output/日期时间/` 子目录
 
 **输出Excel结构**：
 - 单 sheet 模板结果
 - 顶部企业信息区 + `①产业政策-资质认定类` + `②产业政策-资助类`
-- 输出目录：当前项目的 `output/`
+- 输出目录：当前项目的 `output/日期时间/`
 
 ### Step 4.5：上传飞书云空间并回传链接
 
 **默认交付规则**：
 
-1. 若当前会话就是飞书私聊或飞书群聊，在 Step 4 成功生成 Excel 后，默认继续执行“上传并回传链接”动作
+1. 若当前会话就是飞书私聊或飞书群聊，在 Step 4 成功生成 Excel 后，默认继续执行"上传并回传链接"动作
 2. 回传目标默认就是当前这条飞书会话，不额外改发给其他人或其他群
 3. 若用户明确要求发给其他飞书用户/群，再单独确认目标 `open_id` 或 `chat_id`
-4. 若当前不是飞书渠道，则只返回本地输出路径，不强制执行发送
 
 **执行要求**：
 
 - 发送前先确认生成脚本返回的最终绝对路径存在
 - 优先将 Excel 上传到飞书云空间，再把云空间文件链接发回当前会话
-- 回传消息中至少包含：文件名、云空间链接、简短说明
-- 若同一文件因重试出现多个版本，可直接说明“已上传多个版本，请以最新链接为准”或引导用户到“我的文件”查看
+- **必须获取并返回云空间链接**：上传后通过 `feishu_drive_file list` 获取文件的 `url` 字段
+- 回传消息中**必须包含**：文件名、云空间链接、简短说明
+- 若同一文件因重试出现多个版本，可直接说明"已上传多个版本，请以最新链接为准"或引导用户到"我的文件"查看
 - 发送时保留最终文件名，不要把 `.xlsx` 改成其他格式
+
+**获取云空间链接的操作步骤**：
+
+```bash
+# 1. 上传文件到飞书云空间
+feishu_drive_file upload --file_path "/path/to/项目申报规划表.xlsx"
+
+# 2. 获取文件列表（按创建时间倒序，取最新）
+feishu_drive_file list --order_by CreatedTime --direction DESC --page_size 5
+
+# 3. 从返回结果中提取 url 字段，格式如：
+# "url": "https://metainflow.feishu.cn/file/xxxxx"
+
+# 4. 将文件名和链接一并返回给用户
+```
+
+**注意**：上传操作只返回文件名和大小，**不会返回链接**，必须通过 `list` 操作获取 `url` 字段。
 
 **推荐回传文案**：
 
@@ -475,14 +565,14 @@ python3 scripts/generate-plan.py \
 **飞书发送动作约束**：
 
 - 发回当前会话时，属于本 Skill 的默认交付动作，可直接执行
-- 发送到“其他会话”才需要额外确认接收对象
+- 发送到"其他会话"才需要额外确认接收对象
 - 若云空间上传或链接回传失败，必须告知失败原因，并同时返回本地文件路径，避免交付中断
 
 **推荐动作形态**：
 
 - 若当前环境支持飞书云空间上传能力：先上传本地 Excel，拿到云空间链接，再把链接消息发回当前会话
 - 若当前渠道支持统一 `message/send` 动作，可在说明文字中附上云空间链接
-- 无论采用哪种发送方式，目标都应是“当前飞书会话”，除非用户另有指定
+- 无论采用哪种发送方式，目标都应是"当前飞书会话"，除非用户另有指定
 
 ## 资源索引
 
@@ -490,11 +580,13 @@ python3 scripts/generate-plan.py \
 |------|------|----------|
 | [../metainflow-doc-parse/SKILL.md](../metainflow-doc-parse/SKILL.md) | 文档解析 | Step 0 解析纪要/文档/URL 文件时 |
 | [../metainflow-enterprise-query/SKILL.md](../metainflow-enterprise-query/SKILL.md) | 工商补全路由 | Step 0.5 拿到企业名后默认使用 |
-| [../metainflow-web-search/SKILL.md](../metainflow-web-search/SKILL.md) | 公开网页搜索 | Step 1 中分析师明确要求联网搜索时 |
-| [../metainflow-web-fetch/SKILL.md](../metainflow-web-fetch/SKILL.md) | 指定 URL 抓取 | Step 1 中已知具体 URL 时 |
-| [references/information-collection-guide.md](references/information-collection-guide.md) | 深度调研方法论 | Step 1搜索前必读 |
+| [../metainflow-web-search/SKILL.md](../metainflow-web-search/SKILL.md) | 定向联网搜索 | Step 0.8 / Step 1 / Step 3 中无 URL 的具体政策核验 |
+| [../metainflow-web-fetch/SKILL.md](../metainflow-web-fetch/SKILL.md) | 指定 URL 抓取 | Step 0.8 / Step 1 / Step 3 中已知具体政策 URL 时 |
+| [references/information-collection-guide.md](references/information-collection-guide.md) | 深度调研方法论 | Step 1补核前必读 |
+| [references/policy-screening-guide.md](references/policy-screening-guide.md) | 本地政策库筛选规则 | Step 0.8 预筛时必读 |
 | [references/strategy-analysis-guide.md](references/strategy-analysis-guide.md) | 战略分析框架 | Step 2分析前必读 |
-| [references/project-database.md](references/project-database.md) | 项目格式规范 | Step 3匹配时参考 |
+| [references/project-database.md](references/project-database.md) | 项目格式规范 | Step 3落表整理时参考 |
+| [scripts/filter-policy-library.py](scripts/filter-policy-library.py) | 本地政策库筛选脚本 | Step 0.8 调用 |
 | [scripts/generate-plan.py](scripts/generate-plan.py) | Excel生成脚本 | Step 4调用 |
 | [assets/templates/](assets/templates/) | 输出模板 | 各步骤输出时参考 |
 
@@ -505,18 +597,21 @@ python3 scripts/generate-plan.py \
 - 关键信息需附来源链接，确保可溯源
 - 矛盾信息需交叉验证，选择权威来源
 - 文档解析与工商查询得到的冲突字段，必须显式标记 `待确认`
-- `$metainflow-web-search` / `$metainflow-web-fetch` 不是默认动作，仅在分析师明确要求时使用
+- `$metainflow-web-search` / `$metainflow-web-fetch` 默认用于高优先级政策的定向补强，而不是无边界盲搜
+- 使用 `$metainflow-web-search` 时禁止编造；若搜索结果无法核实申报时间、金额或条件，必须明确写 `待确认`
 
 ### 分析专业性保障
 - 战略分析需紧密结合企业实际情况，避免泛泛而谈
-- 项目匹配需引用政策原文，确保合规性
+- 本地政策筛选要先回答"为什么值得做"，再列政策名称
+- 项目匹配需引用政策原文或已核实信息，确保合规性
 - 优先级建议需考虑企业发展阶段和资源约束
 
 ### 输出规范性保障
 - Excel生成需符合标准模板结构
 - 项目信息需完整填写所有必填字段
+- 三档候选都可以落表，但 `needs_review` 项必须在备注中显式写明 `需顾问复核`
 - 待补充字段需明确标注，引导分析师跟进
-- 若处于飞书会话，Excel 生成成功后需要完成“上传飞书云空间并回传链接”才算交付完成
+- 若处于飞书会话，Excel 生成成功后需要完成"上传飞书云空间并回传链接"才算交付完成
 
 ## 使用示例
 
@@ -531,15 +626,19 @@ python3 scripts/generate-plan.py \
 2. Step 0.5：工商补全
    - 使用 Metainflow Enterprise Query 补齐注册资金、注册地址、经营范围等工商信息
 
-3. Step 1：深度调研
-   - 基于已补全企业画像，按需继续核验知识产权、政策方向、区域政策
-   
-4. Step 2：战略分析
+3. Step 0.8：本地政策库预筛
+   - 用 filter-policy-library.py 从 policy_list.jsonl 中先筛出 Top 候选政策
+   - 对高优先级且缺少申报时间/金额/条件的项目做定向联网补强
+
+4. Step 1：关键信息补核
+   - 基于已补全企业画像和初筛项目，补齐影响判断的关键字段
+
+5. Step 2：战略分析
    - 输出短期/中期/长期政策申报规划
 
-5. Step 3：项目匹配
-   - 搜索匹配科技型中小企业、高新技术企业、模型券、训力券等项目
+6. Step 3：项目收敛与落表整理
+   - 保留 eligible / conditional / needs_review 三档项目，并在备注中标记复核状态
 
-6. Step 4：生成Excel规划表
-7. Step 4.5：将生成好的 Excel 上传到飞书云空间，并把文件名与链接回传当前会话
+7. Step 4：生成Excel规划表
+8. Step 4.5：将生成好的 Excel 上传到飞书云空间，并把文件名与链接回传当前会话
 ```
